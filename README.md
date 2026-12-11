@@ -211,7 +211,7 @@ After installing Docker and configuring provider credentials in `.env`, start th
 ./start-dev.sh
 ```
 
-The launcher runs the PostgreSQL, Redis, Qdrant, FastAPI, and Product services through Docker Compose. It uses rootless Docker when the active context provides it. On networks where Docker Hub is unavailable, set `IMAGE_REGISTRY=docker.m.daocloud.io` before the command.
+The launcher runs the PostgreSQL, Qdrant, FastAPI, and Product services through Docker Compose. Add `--langfuse` to also start a self-hosted Langfuse for LLM traces (seven more containers; see [ADR 0001](docs/adr/0001-self-hosted-langfuse-is-opt-in-and-for-learning.md)). To trace to Langfuse Cloud instead, leave the flag off and set `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` in `.env`. It uses rootless Docker when the active context provides it. On networks where Docker Hub is unavailable, set `IMAGE_REGISTRY=docker.m.daocloud.io` before the command.
 
 ### No-Docker startup with Apptainer
 
@@ -221,7 +221,7 @@ On CSC hosts where Docker is unavailable, start the same development stack with:
 ./start-dev-apptainer.sh
 ```
 
-This runs PostgreSQL, Redis, and Qdrant through Apptainer and runs FastAPI and
+This runs PostgreSQL and Qdrant through Apptainer and runs FastAPI and
 Product from the checked-out Python and Node dependencies. The first run pulls
 the container images through Apptainer. Runtime data defaults to
 `/scratch/project_2020551/rehabflow-runtime` when that path is writable, or to
@@ -232,13 +232,15 @@ ports are 3000 and 8001. Ports are set on the start command, not in `.env`:
 ./start-dev-apptainer.sh --product-port 3005 --backend-port 8005
 ```
 
-`--postgres-port`, `--redis-port`, `--qdrant-port` and `--qdrant-grpc-port`
-work the same way, and `./start-dev.sh` (Docker) takes the same options.
+`--postgres-port`, `--qdrant-port`, `--qdrant-grpc-port` and `--langfuse`
+work the same way, and `./start-dev.sh` (Docker) takes the same options. With
+`--langfuse`, the Apptainer launcher also starts a Redis used only by Langfuse
+(`--redis-port`).
 `shutdown` and `restart` reuse the ports of the last start unless you pass new
 ones. The launcher stays in the foreground and reuses a service that is already
 running on its chosen port.
 
-RehabFlow needs Python 3.10+, Node.js 20+, PostgreSQL, Redis, and either Qdrant
+RehabFlow needs Python 3.11+, Node.js 20+, PostgreSQL, and either Qdrant
 or an explicitly configured embedded Qdrant path.
 
 ```bash
@@ -248,7 +250,7 @@ backend/.venv/bin/python -m pip install -r requirements.txt
 npm ci
 ```
 
-Configure the provider, database, checkpoint, Redis, Qdrant, JWT, and trace
+Configure the provider, database, checkpoint, Qdrant, JWT, and trace
 settings in `.env`, apply the application and LangGraph checkpoint schemas,
 then start the API and Product app:
 
@@ -272,7 +274,7 @@ run:
 ./start-dev.sh
 ```
 
-The launcher starts PostgreSQL, Redis, and Qdrant with Docker Compose, applies
+The launcher starts PostgreSQL and Qdrant with Docker Compose, applies
 database migrations, initializes LangGraph checkpoints, and runs the API and
 Product app. It first tries the current Docker context;
 if the Docker socket requires elevated access, it uses your normal `sudo`

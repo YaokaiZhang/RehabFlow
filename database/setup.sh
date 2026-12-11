@@ -5,9 +5,9 @@ set -e
 echo "=== 1. Creating local data directories (Volumes) ==="
 mkdir -p data/postgres data/qdrant
 
-# echo "=== 2. Installing PostgreSQL and Redis via Conda ==="
+# echo "=== 2. Installing PostgreSQL via Conda ==="
 # # Note: Ensure your preferred Conda environment is activated before running this!
-# # conda install -y -c conda-forge postgresql redis
+# # conda install -y -c conda-forge postgresql
 
 # echo "=== 3. Downloading Qdrant ==="
 # if [ ! -f ./qdrant ]; then

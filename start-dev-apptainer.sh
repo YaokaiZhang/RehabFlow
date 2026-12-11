@@ -15,13 +15,13 @@ die() {
 
 usage() {
 	cat <<'EOF'
-Usage: ./start-dev-apptainer.sh [start|restart|shutdown] [--no-langfuse] [port options]
+Usage: ./start-dev-apptainer.sh [start|restart|shutdown] [--langfuse] [port options]
 
-Start the local RehabFlow development stack without Docker. PostgreSQL,
-Redis, Qdrant, and a self-hosted Langfuse (LLM traces: ClickHouse, MinIO,
-web, and worker) run through Apptainer; FastAPI and Product run from the
-checked-out Python and Node dependencies. Langfuse keeps its data in its own
-PostgreSQL database and Redis database index.
+Start the local RehabFlow development stack without Docker. PostgreSQL and
+Qdrant run through Apptainer; FastAPI and Product run from the checked-out
+Python and Node dependencies. With --langfuse, a self-hosted Langfuse (LLM
+traces: Redis, ClickHouse, MinIO, web, and worker) also runs through
+Apptainer; it keeps its data in its own PostgreSQL database.
 
 Commands:
   start       Start the stack (the default)
@@ -32,7 +32,7 @@ Port options (ports are configured here only; .env port values are ignored):
   --product-port N      Product web app            (default 3002)
   --backend-port N      FastAPI                    (default 8002)
   --postgres-port N     PostgreSQL                 (default 5432)
-  --redis-port N        Redis                      (default 6379)
+  --redis-port N        Redis for Langfuse         (default 6379)
   --qdrant-port N       Qdrant HTTP                (default 6333)
   --qdrant-grpc-port N  Qdrant gRPC                (default 6334)
   --langfuse-port N     Langfuse UI and API        (default 3100)
@@ -42,11 +42,20 @@ Port options (ports are configured here only; .env port values are ignored):
   --minio-port N        Langfuse MinIO S3 API      (default 9100)
   --minio-console-port N       MinIO console       (default 9101)
 
+The Langfuse, Redis, ClickHouse, and MinIO ports are used only with --langfuse.
+
 Other options:
-  --no-langfuse         Do not start Langfuse; the backend sends no LLM traces
+  --langfuse            Also start a self-hosted Langfuse and send the backend's
+                        LLM traces to it. Without this flag none of the Langfuse
+                        services start and the backend gets no local Langfuse
+                        keys. To use Langfuse Cloud instead, set
+                        LANGFUSE_BASE_URL (or LANGFUSE_HOST), LANGFUSE_PUBLIC_KEY,
+                        and LANGFUSE_SECRET_KEY in .env and omit this flag.
+  --no-langfuse         Accepted for compatibility; Langfuse is off by default
 
 shutdown and restart reuse the ports of the last start unless a port option
-is given. shutdown always stops Langfuse too if it is running.
+is given. shutdown always stops Langfuse and its services too if they are
+running; restart keeps Langfuse only when --langfuse is given again.
 
 Langfuse receives full prompts and model outputs, including patient messages,
 so use synthetic test patients. Its passwords, API keys, and UI login are
@@ -103,7 +112,7 @@ declare -A port_flag=(
 )
 declare -A cli_port=()
 action=""
-langfuse_enabled=1
+langfuse_enabled=0
 
 while (($# > 0)); do
 	arg="$1"
@@ -113,8 +122,11 @@ while (($# > 0)); do
 			usage
 			exit 0
 			;;
+		--langfuse)
+			langfuse_enabled=1
+			;;
 		--no-langfuse)
-			langfuse_enabled=0
+			# Compatibility no-op: Langfuse is opt-in.
 			;;
 		--*=*)
 			flag="${arg%%=*}"
@@ -378,7 +390,9 @@ fi
 if [[ "$action" == "restart" ]]; then
 	shutdown_stack
 	restart_args=()
-	((langfuse_enabled)) || restart_args+=(--no-langfuse)
+	if ((langfuse_enabled)); then
+		restart_args+=(--langfuse)
+	fi
 	for name in "${!port[@]}"; do
 		restart_args+=("--${name//_/-}-port" "${port[$name]}")
 	done
@@ -425,7 +439,7 @@ node_bin="$(find_node)"
 [[ -n "$node_bin" && -x "$node_bin" ]] || die "Node.js 20+ was not found; set NODE_BIN=/path/to/node"
 
 mkdir -p "$image_dir" "$cache_dir" "$log_dir" "$pid_dir" \
-	"$data_dir/postgres" "$data_dir/postgres-run" "$data_dir/redis" \
+	"$data_dir/postgres" "$data_dir/postgres-run" \
 	"$data_dir/qdrant" "$data_dir/qdrant-snapshots"
 
 if existing_launcher="$(running_launcher_pid)"; then
@@ -445,7 +459,6 @@ allow_destructive="${REHAB_ALLOW_DESTRUCTIVE_MEMORY_MIGRATION:-1}"
 [[ "$db_name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "REHABFLOW_POSTGRES_DB must be a simple SQL identifier"
 
 postgres_image="$image_dir/postgres-16.sif"
-redis_image="$image_dir/redis-7-alpine.sif"
 qdrant_image="$image_dir/qdrant-latest.sif"
 
 pull_image() {
@@ -458,13 +471,13 @@ pull_image() {
 }
 
 pull_image "$postgres_image" "${REHABFLOW_POSTGRES_IMAGE:-docker://library/postgres:16}"
-pull_image "$redis_image" "${REHABFLOW_REDIS_IMAGE:-docker://library/redis:7-alpine}"
 pull_image "$qdrant_image" "${REHABFLOW_QDRANT_IMAGE:-docker://qdrant/qdrant:latest}"
 
-# Langfuse: the image file names must keep containing "clickhouse", "minio",
-# "langfuse-web", and "langfuse-worker"; shutdown identifies the processes by
-# them.
+# Langfuse: the image file names must keep containing "redis", "clickhouse",
+# "minio", "langfuse-web", and "langfuse-worker"; shutdown identifies the
+# processes by them. RehabFlow itself needs no Redis; this one is Langfuse's.
 langfuse_dir="$runtime_dir/langfuse"
+redis_image="$image_dir/redis-7-alpine.sif"
 langfuse_secrets="$langfuse_dir/secrets.env"
 clickhouse_image="$image_dir/clickhouse-26.3.62.3.sif"
 minio_image="$image_dir/minio-latest.sif"
@@ -476,7 +489,9 @@ if ((langfuse_enabled)); then
 	(umask 077 && mkdir -p "$langfuse_dir" "$langfuse_dir/clickhouse/config.d" \
 		"$langfuse_dir/clickhouse/users.d" "$data_dir/clickhouse" "$log_dir/clickhouse" \
 		"$data_dir/minio/langfuse")
+	mkdir -p "$data_dir/redis"
 	chmod 700 "$langfuse_dir"
+	pull_image "$redis_image" "${REHABFLOW_REDIS_IMAGE:-docker://library/redis:7-alpine}"
 	pull_image "$clickhouse_image" docker://clickhouse/clickhouse-server:26.3.62.3
 	pull_image "$minio_image" docker://cgr.dev/chainguard/minio:latest
 	pull_image "$langfuse_web_image" docker://langfuse/langfuse:4
@@ -610,15 +625,6 @@ if ! postgres_exec psql -h 127.0.0.1 -p "${port[postgres]}" -U "$db_user" -d pos
 	postgres_exec createdb -h 127.0.0.1 -p "${port[postgres]}" -U "$db_user" -O "$db_user" "$db_name"
 fi
 
-healthy=0; redis_ready && healthy=1
-if ! reuse_existing redis Redis "$healthy"; then
-	start_process redis apptainer exec \
-		--bind "$data_dir/redis:/data" \
-		"$redis_image" docker-entrypoint.sh redis-server \
-		--appendonly yes --dir /data --bind 127.0.0.1 --port "${port[redis]}"
-	wait_until Redis 60 redis_ready
-fi
-
 qdrant_url="http://127.0.0.1:${port[qdrant]}"
 healthy=0; http_ok "$qdrant_url/healthz" && healthy=1
 if ! reuse_existing qdrant Qdrant "$healthy"; then
@@ -670,6 +676,15 @@ if ((langfuse_enabled)); then
 			-Atqc "SELECT 1 FROM pg_database WHERE datname = 'langfuse'" | grep -qx '1'; then
 		log "Creating PostgreSQL database langfuse"
 		postgres_exec createdb -h 127.0.0.1 -p "${port[postgres]}" -U "$db_user" -O langfuse langfuse
+	fi
+
+	healthy=0; redis_ready && healthy=1
+	if ! reuse_existing redis "Redis for Langfuse" "$healthy"; then
+		start_process redis apptainer exec \
+			--bind "$data_dir/redis:/data" \
+			"$redis_image" docker-entrypoint.sh redis-server \
+			--appendonly yes --dir /data --bind 127.0.0.1 --port "${port[redis]}"
+		wait_until "Redis for Langfuse" 60 redis_ready
 	fi
 
 	write_private_file "$langfuse_dir/clickhouse/config.d/rehabflow.xml" <<EOF
@@ -821,7 +836,6 @@ backend_env=(
 	"DATABASE_URL=$database_url"
 	"POSTGRES_URL=$database_url"
 	"CHECKPOINT_DATABASE_URL=$checkpoint_database_url"
-	"REDIS_URL=redis://127.0.0.1:${port[redis]}/0"
 	"QDRANT_URL=$qdrant_url"
 	"QDRANT_API_KEY="
 	"REHAB_ALLOW_DESTRUCTIVE_MEMORY_MIGRATION=$allow_destructive"

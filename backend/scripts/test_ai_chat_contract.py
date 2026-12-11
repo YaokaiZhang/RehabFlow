@@ -2,7 +2,7 @@
 """Deterministic AI chat tests with fake LLM, fake vector, and fake socket.
 
 This script is intentionally offline. It verifies backend module contracts without
-calling Qwen, Qdrant, PostgreSQL, or Redis.
+calling Qwen, Qdrant, or PostgreSQL.
 
 Usage:
     cd backend

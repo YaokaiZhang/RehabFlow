@@ -4,7 +4,6 @@ from functools import lru_cache
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from redis.asyncio import Redis
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -25,8 +24,8 @@ settings = get_settings()
 
 @lru_cache(maxsize=1)
 def get_stream_ticket_service() -> StreamTicketService:
-    redis = Redis.from_url(settings.redis_url, decode_responses=True)
-    return StreamTicketService(redis, max_ttl_seconds=settings.stream_ticket_ttl_seconds)
+    # One shared in-memory store per process; see app.services.stream_tickets.
+    return StreamTicketService(max_ttl_seconds=settings.stream_ticket_ttl_seconds)
 
 
 def _principal_user_id(principal: Principal) -> UUID:

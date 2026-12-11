@@ -69,8 +69,9 @@ resources, successful service startup, and successful cleanup.
 
 ## Langfuse
 
-When the self-hosted Langfuse from `./start-dev.sh` is reachable, the runner
-reports to it by default; `--no-langfuse` opts out and `--langfuse-port N`
+When Langfuse is reachable (the self-hosted one from `./start-dev.sh --langfuse`,
+or Langfuse Cloud via the variables below), the runner reports to it by
+default; the runner's `--no-langfuse` opts out and `--langfuse-port N`
 matches a non-default port. `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY` and
 `LANGFUSE_SECRET_KEY` override the local development defaults. If Langfuse is
 down, the run continues without it.

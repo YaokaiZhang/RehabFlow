@@ -15,16 +15,6 @@ services:
       timeout: 5s
       retries: 20
 
-  redis:
-    image: ${IMAGE_REGISTRY:-docker.io}/library/redis:7
-    ports:
-      - "127.0.0.1:${REHABFLOW_REDIS_PORT:-6379}:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
   qdrant:
     image: ${IMAGE_REGISTRY:-docker.io}/qdrant/qdrant:latest
     volumes:
@@ -52,7 +42,6 @@ services:
       DATABASE_URL: postgresql+psycopg2://rehab:rehab@postgres:5432/rehab_agent
       POSTGRES_URL: postgresql+psycopg2://rehab:rehab@postgres:5432/rehab_agent
       CHECKPOINT_DATABASE_URL: postgresql://rehab:rehab@postgres:5432/rehab_agent
-      REDIS_URL: redis://redis:6379/0
       QDRANT_URL: http://qdrant:6333
       FRONTEND_ORIGIN: http://localhost:${PRODUCT_FRONTEND_PORT:-3000}
       BACKEND_PORT: 8000
@@ -62,8 +51,6 @@ services:
       REHAB_ALLOW_DESTRUCTIVE_MEMORY_MIGRATION: ${REHAB_ALLOW_DESTRUCTIVE_MEMORY_MIGRATION:-1}
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
         condition: service_healthy
       qdrant:
         condition: service_healthy

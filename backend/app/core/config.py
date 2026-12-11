@@ -200,7 +200,6 @@ class Settings(BaseSettings):
 	postgres_url: str | None = None
 	# Keep psycopg checkpointer URLs independent of SQLAlchemy driver normalization.
 	checkpoint_database_url: str | None = None
-	redis_url: str = "redis://localhost:6379/0"
 	stream_ticket_ttl_seconds: int = 60
 
 	qdrant_url: str = "http://localhost:6333"
@@ -459,9 +458,6 @@ class Settings(BaseSettings):
 
 	@model_validator(mode="after")
 	def validate_service_url_schemes(self) -> "Settings":
-		redis_scheme = str(self.redis_url).split(":", 1)[0].lower()
-		if redis_scheme not in {"redis", "rediss"}:
-			raise ValueError("redis_url must use redis:// or rediss://")
 		for field_name, value in (
 			("qdrant_url", self.qdrant_url),
 			("openai_api_base", self.openai_api_base),
@@ -554,7 +550,6 @@ class Settings(BaseSettings):
 		for field_name, value in (
 			("database_url", self.database_url),
 			("checkpoint_database_url", self.effective_checkpoint_database_url),
-			("redis_url", self.redis_url),
 			("qdrant_url", self.qdrant_url),
 			("openai_api_base", self.openai_api_base),
 			("qwen_api_base", self.qwen_api_base),
@@ -567,8 +562,6 @@ class Settings(BaseSettings):
 			except Exception as exc:
 				raise ValueError(f"{field_name} is invalid") from exc
 			if field_name.endswith("database_url") and not url.drivername:
-				raise ValueError(f"{field_name} is invalid")
-			if field_name == "redis_url" and not str(value).startswith(("redis://", "rediss://")):
 				raise ValueError(f"{field_name} is invalid")
 			if field_name in {"qdrant_url", "openai_api_base", "qwen_api_base", "embedding_api_base"} and not str(value).startswith(("http://", "https://")):
 				raise ValueError(f"{field_name} is invalid")

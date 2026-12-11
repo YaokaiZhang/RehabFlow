@@ -3,7 +3,6 @@ uvicorn[standard]==0.35.0
 sqlalchemy==2.0.43
 psycopg2-binary==2.9.10
 pydantic-settings==2.10.1
-redis==6.4.0
 qdrant-client==1.15.1
 requests==2.32.5
 langchain==0.3.27

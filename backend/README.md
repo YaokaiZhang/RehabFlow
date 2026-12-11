@@ -1,8 +1,9 @@
 # RehabFlow backend
 
 The backend is a FastAPI application with a constrained LangGraph workflow,
-PostgreSQL application data and checkpoints, Redis admission state, and Qdrant
-retrieval. Run commands below from the repository root unless a command starts
+PostgreSQL application data and checkpoints, and Qdrant retrieval. Single-use
+movement-stream tickets and the patient-to-doctor live-monitor relay are held
+in process memory, which assumes one API process. Run commands below from the repository root unless a command starts
 with `cd backend`.
 
 ## Prerequisites and ports
@@ -13,9 +14,8 @@ with `cd backend`.
 | Internal QA Console | `http://localhost:3001` | Engineering diagnostics |
 | FastAPI | `http://127.0.0.1:8000` | Authenticated product API |
 | PostgreSQL | `localhost:5432` | Application records and LangGraph checkpoints |
-| Redis | `localhost:6379` | Single-use movement-stream tickets |
 | Qdrant | `http://localhost:6333` | Authorized rehabilitation knowledge |
-| Langfuse | `http://localhost:3100` | Self-hosted LLM trace viewer |
+| Langfuse (optional, `--langfuse`) | `http://localhost:3100` | Self-hosted LLM trace viewer |
 
 Use Python 3.11 or newer (LangGraph needs 3.11+ to pass tracing callbacks into nested model calls). The frontend workspaces require Node.js 20 or newer.
 On hosts with multiple runtimes, verify `python --version`, `node --version`,
@@ -32,7 +32,7 @@ Required runtime settings are grouped below. Never commit real credentials.
 | --- | --- |
 | Application | `ENVIRONMENT`, `BACKEND_PORT`, `FRONTEND_ORIGIN` |
 | Database | `DATABASE_URL`, `CHECKPOINT_DATABASE_URL`; if set, `POSTGRES_URL` must target the same database |
-| Cache and retrieval | `REDIS_URL`; either `QDRANT_URL` or `QDRANT_PATH`; `QDRANT_COLLECTION_NAME` |
+| Retrieval | either `QDRANT_URL` or `QDRANT_PATH`; `QDRANT_COLLECTION_NAME` |
 | Generation (Anthropic) | `LLM_KEY` (required), `ANTHROPIC_MODEL` (default `claude-haiku-5-5`), `ANTHROPIC_EFFORT` (default `medium`), `ANTHROPIC_FALLBACKS` (default `true`), optional `ANTHROPIC_BASE_URL`, `ANTHROPIC_MAX_TOKENS`, `REHAB_WEB_SEARCH_TIMEOUT_SECONDS` (default `45`) |
 | Embeddings | `EMBEDDING_PROVIDER`, `EMBEDDING_API_KEY`, `EMBEDDING_API_BASE`, `EMBEDDING_MODEL` |
 | Security | unique `JWT_SECRET_KEY`, unique `REHAB_TRACE_HMAC_KEY`, `REHAB_TRACE_HMAC_KEY_VERSION` |
@@ -70,7 +70,7 @@ npm ci
 cp .env.example .env
 ```
 
-Start PostgreSQL, Redis, and Qdrant using local services. `docker compose up -d`
+Start PostgreSQL and Qdrant using local services. `docker compose up -d`
 may be used for infrastructure when Docker is available, but Docker is optional
 for this delivery and complete application images are future production work.
 
@@ -250,8 +250,11 @@ different feature and require a short-lived single-use ticket from
 
 ## LLM tracing with self-hosted Langfuse
 
-For debugging prompts and agent behaviour, the backend sends every LangGraph
-turn to a self-hosted [Langfuse](https://langfuse.com) instance. Each turn is
+For debugging prompts and agent behaviour, the backend can send every LangGraph
+turn to [Langfuse](https://langfuse.com), either Langfuse Cloud or a local
+self-hosted instance. The self-hosted stack is opt-in and kept as a learning
+exercise; see
+[ADR 0001](../docs/adr/0001-self-hosted-langfuse-is-opt-in-and-for-learning.md). Each turn is
 one `rehab_turn` trace, with a span per graph node and the exact prompts, model
 outputs, latency and token usage of each LLM call nested under it. Traces are
 grouped into Langfuse sessions by the RehabFlow chat session UUID, so a Langfuse
@@ -261,12 +264,18 @@ Allowlisted web search calls the Anthropic SDK directly and is recorded as a
 `reliable_web_search` generation (prompt, response blocks, token usage and
 search count) inside the graph node that ran it.
 
-`./start-dev.sh` starts Langfuse by default; pass `--no-langfuse` to skip it
-(the backend then sends no traces).
+`./start-dev.sh` does not start Langfuse unless you pass `--langfuse`
+(`--no-langfuse` is still accepted and does nothing):
 
 ```bash
-./start-dev.sh --no-langfuse
+./start-dev.sh --langfuse
 ```
+
+To use Langfuse Cloud instead, start without `--langfuse` and set
+`LANGFUSE_BASE_URL` (for example `https://cloud.langfuse.com`; `LANGFUSE_HOST`
+is also accepted), `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` in `.env`.
+Do not combine the two: with `--langfuse`, keys in `.env` become the local
+project's keys, so remove Cloud keys before starting the local stack.
 
 Langfuse comes from `docker-compose.langfuse.yml`: Langfuse web and worker
 plus their own Postgres, ClickHouse, Redis and MinIO, all bound to
@@ -278,7 +287,7 @@ API keys are created automatically, and the Compose backend is pointed at it.
 `langfuse_*` volumes.
 
 `LANGFUSE_ENABLED` defaults to `true`, so a backend running outside Compose
-traces as soon as it has keys: start Langfuse as above and set
+traces as soon as it has keys: start the local Langfuse as above and set
 `LANGFUSE_BASE_URL=http://localhost:3100`,
 `LANGFUSE_PUBLIC_KEY=pk-lf-rehabflow-dev` and
 `LANGFUSE_SECRET_KEY=sk-lf-rehabflow-dev` in `.env`. Set
@@ -369,7 +378,8 @@ uses the Anthropic API with `LLM_KEY`, like the product. The judge is
 baseline, judge model and judge effort options.
 
 Eval runs report to Langfuse by default when it is reachable (start it with
-`./start-dev.sh`; `--no-langfuse` opts out, `--langfuse-port N` matches a
+`./start-dev.sh --langfuse` or use Langfuse Cloud; the runner's own
+`--no-langfuse` opts out, `--langfuse-port N` matches a
 non-default port). Filter by the Langfuse environment `evaluation` to keep eval
 traces apart from development traces. Every case backend tags its turn traces
 `eval`, `eval-run:<run id>` and `eval-case:<suite>:<case id>`. Each case also

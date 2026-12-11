@@ -12,7 +12,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
-from redis.asyncio import Redis
 from sqlalchemy.orm import Session
 
 from app.api.streaming import get_stream_ticket_service
@@ -30,6 +29,7 @@ from app.services.ai_chat_access import (
 from app.services.ai_chat_presentation import presentation_from_result, safe_exercise_cards, safe_next_step
 from app.services.ai_turn_persistence import safe_chat_sources
 from app.services.dtw_service import score_motion
+from app.services.live_monitor_broker import live_monitor_broker, patient_stream_channel
 from app.services.stream_tickets import StreamTicketError
 
 router = APIRouter(tags=["streaming"])
@@ -126,6 +126,8 @@ def _safe_evaluation_telemetry(value: object) -> dict[str, object]:
 AI_CHAT_STREAM_ERROR_DETAIL = "AI chat temporarily unavailable."
 PATIENT_STREAM_LOOP_ERROR_DETAIL = "Movement stream temporarily unavailable."
 DOCTOR_STREAM_LOOP_ERROR_DETAIL = "Movement monitor temporarily unavailable."
+# How long the doctor monitor waits for a frame before re-checking the socket.
+_DOCTOR_MONITOR_IDLE_SECONDS = 1.0
 
 
 def _json_safe_response(value):
@@ -289,11 +291,8 @@ async def patient_rehab_stream(websocket: WebSocket) -> None:
     patient_id = str(claims.patient_id)
     await websocket.accept()
 
-    redis = None
+    channel = patient_stream_channel(patient_id)
     try:
-        redis = Redis.from_url(settings.redis_url, decode_responses=True)
-        channel = f"patient_stream_{patient_id}"
-
         while True:
             try:
                 incoming = await websocket.receive_json()
@@ -307,7 +306,7 @@ async def patient_rehab_stream(websocket: WebSocket) -> None:
                     "current_score": current_score,
                 }
 
-                await redis.publish(channel, json.dumps(payload))
+                live_monitor_broker.publish(channel, json.dumps(payload))
                 await websocket.send_json({"event": "score", **payload})
 
             except WebSocketDisconnect:
@@ -322,9 +321,6 @@ async def patient_rehab_stream(websocket: WebSocket) -> None:
         logger.warning("[ws:patient_stream] failure_category=stream_failed")
         await websocket.send_json({"event": "error", "detail": "Service temporarily unavailable."})
         await websocket.close(code=1011)
-    finally:
-        if redis:
-            await redis.close()
 
 
 @router.websocket("/doctor/monitor/episodes/{care_episode_id}")
@@ -348,41 +344,48 @@ async def doctor_monitor_stream(websocket: WebSocket, care_episode_id: str) -> N
     patient_id = str(claims.patient_id)
     await websocket.accept()
 
-    redis = None
-    pubsub = None
-    channel = f"patient_stream_{patient_id}"
+    channel = patient_stream_channel(patient_id)
     try:
-        redis = Redis.from_url(settings.redis_url, decode_responses=True)
-        pubsub = redis.pubsub()
-        await pubsub.subscribe(channel)
-
-        await websocket.send_json({"event": "subscribed", "care_episode_id": str(path_episode_id)})
-
-        while True:
+        async with live_monitor_broker.subscribe(channel) as frames:
+            await websocket.send_json({"event": "subscribed", "care_episode_id": str(path_episode_id)})
+            disconnect = asyncio.ensure_future(websocket.receive())
             try:
-                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
-                if message and message.get("type") == "message":
-                    data = message.get("data")
-                    if isinstance(data, str):
-                        await websocket.send_text(data)
-                await asyncio.sleep(0.01)
-            except WebSocketDisconnect:
-                break
-            except Exception:
-                logger.warning("[ws:doctor_monitor] failure_category=monitor_loop_failed")
-                await websocket.send_json(
-                    {"event": "error", "detail": DOCTOR_STREAM_LOOP_ERROR_DETAIL}
-                )
+                while True:
+                    frame_wait = asyncio.ensure_future(frames.get())
+                    done, _ = await asyncio.wait(
+                        {disconnect, frame_wait},
+                        timeout=_DOCTOR_MONITOR_IDLE_SECONDS,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if frame_wait not in done:
+                        frame_wait.cancel()
+                    if disconnect in done:
+                        message = disconnect.result()
+                        if message.get("type") == "websocket.disconnect":
+                            break
+                        # Doctors only listen; ignore anything they send.
+                        disconnect = asyncio.ensure_future(websocket.receive())
+                    if frame_wait in done:
+                        try:
+                            await websocket.send_text(frame_wait.result())
+                        except WebSocketDisconnect:
+                            break
+                        except Exception:
+                            logger.warning("[ws:doctor_monitor] failure_category=monitor_loop_failed")
+                            await websocket.send_json(
+                                {"event": "error", "detail": DOCTOR_STREAM_LOOP_ERROR_DETAIL}
+                            )
+            finally:
+                disconnect.cancel()
 
+    except WebSocketDisconnect:
+        return
     except Exception:
         logger.warning("[ws:doctor_monitor] failure_category=monitor_failed")
-        await websocket.send_json({"event": "error", "detail": "Service temporarily unavailable."})
-    finally:
-        if pubsub:
-            await pubsub.unsubscribe(channel)
-            await pubsub.close()
-        if redis:
-            await redis.close()
+        try:
+            await websocket.send_json({"event": "error", "detail": "Service temporarily unavailable."})
+        except Exception:
+            pass
 
 
 _AI_CHAT_NOT_FOUND_DETAIL = "AI chat resource not found"
