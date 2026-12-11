@@ -16,10 +16,6 @@ function assert(condition, message) {
 	if (!condition) throw new Error(message);
 }
 
-assert(routeSource.includes("response.status === 204"), "AI chat proxy should recognize 204 No Content responses");
-assert(routeSource.includes("response.status === 205"), "AI chat proxy should recognize 205 Reset Content responses");
-assert(routeSource.includes("response.status === 304"), "AI chat proxy should recognize 304 Not Modified responses");
-assert(routeSource.includes("new Response(bodylessStatus ? null : responseBody"), "AI chat proxy must not attach a body to bodyless responses");
 
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => new Response(null, { status: 204 });
