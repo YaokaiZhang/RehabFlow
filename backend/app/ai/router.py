@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 from time import perf_counter
+from collections.abc import Callable
 from typing import Any, Literal, Mapping
 
 from langchain_core.messages import HumanMessage, SystemMessage

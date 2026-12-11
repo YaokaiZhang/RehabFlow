@@ -6,10 +6,3 @@ extend-exclude = ["node_modules", ".next"]
 [lint]
 select = ["E9", "F63", "F7", "F82"]
 
-[lint.per-file-ignores]
-# Known undefined names, left for a follow-up fix:
-# - router.py uses `Callable` in an annotation without importing it.
-# - run.py's in-process longitudinal path calls `_longitudinal_case`, which
-#   no longer exists (the service-backed runner is the path in use).
-"backend/app/ai/router.py" = ["F821"]
-"backend/evals/combined/run.py" = ["F821"]
