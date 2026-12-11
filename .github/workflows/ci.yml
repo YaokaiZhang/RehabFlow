@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend typecheck and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: |
+          npm run lint --workspace @rehab/product
+          npm run lint --workspace @rehab/console
+          npx tsc -p packages/shared/tsconfig.json --noEmit
+      - name: Workspace boundaries
+        run: npm run verify:frontend
+      - name: Proxy and retry tests
+        run: |
+          npm run test:product-ai-chat-proxy-contract
+          npm run test:console-ai-chat-proxy-contract
+          npm run test:console-ai-chat-retry-contract
+          node packages/shared/scripts/check-api-contract.mjs
+      - name: Launcher, port and env tests
+        run: |
+          npm run test:root-env
+          npm run test:backend-env-launcher
+          npm run test:frontend-ports
+          node scripts/test-dev-next.mjs
+          node scripts/test-port-configuration-contract.mjs
+
+  backend:
+    name: Backend lint and tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rehab
+          POSTGRES_PASSWORD: rehab
+          POSTGRES_DB: rehab_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rehab -d rehab_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # No model API keys: every test here runs offline against fakes.
+      ENVIRONMENT: test
+      DATABASE_URL: postgresql://rehab:rehab@localhost:5432/rehab_ci
+      POSTGRES_URL: postgresql+psycopg2://rehab:rehab@localhost:5432/rehab_ci
+      CHECKPOINT_DATABASE_URL: postgresql://rehab:rehab@localhost:5432/rehab_ci
+      EMBEDDING_PROVIDER: hash
+      QDRANT_PATH: ${{ runner.temp }}/qdrant
+      EXERCISE_CATALOG_PATH: ${{ github.workspace }}/backend/data/rehab_exercises.normalized.jsonl
+      JWT_SECRET_KEY: ci-only-jwt-secret-not-used-anywhere-else
+      REHAB_TRACE_HMAC_KEY: ci-only-trace-hmac-not-used-anywhere-else
+      LANGFUSE_ENABLED: "false"
+      TRACING_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt ruff
+      - name: Lint (syntax errors and undefined names)
+        run: ruff check backend
+      - name: Compile
+        run: python -m compileall -q backend/app backend/evals backend/scripts
+      - name: Migrate
+        working-directory: backend
+        env:
+          # 0005 drops legacy memory tables; safe on an empty CI database.
+          REHAB_ALLOW_DESTRUCTIVE_MEMORY_MIGRATION: "1"
+        run: alembic -c ../alembic.ini upgrade head
+      - name: Tests
+        run: scripts/run_backend_ci_tests.sh
