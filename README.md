@@ -81,9 +81,10 @@ Trust is designed in:
   withheld and the patient is pointed to a licensed professional.
 - **Clarification and resume.** When information is missing, the patient sees a clear
   follow-up question and can continue the same AI session after answering.
-- **Exercise recommendations use RAG over a professional local knowledge base.**
-  Suggestions come from a curated catalog of 1,622 exercises (instructions,
-  conditions, body structures, reference video), not from text the model invents.
+- **Exercise recommendations use RAG over a local exercise catalog.**
+  Suggestions come from a catalog of 1,622 exercises (instructions, conditions,
+  body structures, reference video) collected from a public exercise site (see
+  [Data](#data)), not from text the model invents.
   The patient reviews them before anything becomes an active session.
 - **Rehab Safety Gate.** Exercise guidance starts only after AI triage or
   clinician-reviewed context.
@@ -161,6 +162,46 @@ triggers one repair pass, then re-review, then a safe fallback. The service-back
 evaluation corpus has 44 cases. See [Engineering highlights](docs/engineering-highlights.md)
 and [backend/evals/README.md](backend/evals/README.md).
 
+
+## Design trade-offs: what I'd do at this scale
+
+RehabFlow is a single-developer MVP with a demo dataset of 1,622 exercises and a
+handful of doctors. Several parts are built for a larger system than that. I
+kept them because building them was part of what I wanted to learn, but this is
+what each one costs and what I would choose if the goal were only to ship this
+product at this size.
+
+| Built | Why it exists | At this scale I'd use |
+|---|---|---|
+| **Qdrant** for exercise, knowledge and doctor search | Try a dedicated vector store with payload filters and an embedded mode for tests | `pgvector` in the existing Postgres: one database, joins with the catalog, no extra service |
+| **Persisted LangGraph checkpoints** plus `checkpoint_privacy.py` (about 500 lines sealing natural-language payloads) | Resume a turn after a crash or a clarification question, without writing patient text into checkpoint rows | No checkpoint persistence. Completed checkpoints are deleted anyway, and a clarification can be resumed from the saved conversation |
+| **Three memory tiers** (Patient Memory, Episode Memory, session) plus the Memory Context Index and context triage | Keep long-running episodes inside the model's context budget and let patients edit what is remembered | One summarised memory per episode plus retrieval over past sessions |
+| **Parallel Safety and Grounding reviewers with a repair loop** (4+ model calls a turn) | Catch unsafe or unsupported advice before it reaches the patient | A deterministic red-flag screen plus one reviewer call |
+| **Self-hosted Langfuse** (seven containers) | Learn LLM observability end to end. Now opt-in: see [ADR 0001](docs/adr/0001-self-hosted-langfuse-is-opt-in-and-for-learning.md) | Langfuse Cloud or structured JSON logs |
+| **Two launchers** (Docker and Apptainer) | The Apptainer launcher exists because the CSC HPC hosts I developed on have no Docker. It is the HPC launcher, not a second deployment target | Docker Compose only, on any machine with Docker |
+| **Internal QA console** (`apps/console`) | Drive raw AI chat streams and inspect events while developing the agent runtime | Tests plus traces; no second frontend |
+
+Redis was on this list. It held single-use stream tickets and relayed live
+pose frames from the patient to the doctor. Both now run in-process, because
+the API runs as a single process (see `backend/app/services/stream_tickets.py`
+and `live_monitor_broker.py`). Scaling out to several workers would move them
+to Postgres (a tickets table and `LISTEN/NOTIFY`), not back to Redis.
+
+The smallest design that would deliver the same product is one FastAPI service
+on Postgres with `pgvector`, a router call, a consultant call, one
+deterministic red-flag screen, one reviewer, and a small labelled eval set.
+
+## Data
+
+The exercise catalog in `backend/data/` (`rehabhero_exercises.jsonl`, raw, and
+`rehab_exercises.normalized.jsonl`, normalized) was collected from the public
+exercise pages of [rehabhero.ca](https://www.rehabhero.ca/exercise) with
+`backend/scripts/scrape_rehabhero_exercises.py`. It is included for research
+and demonstration only. RehabFlow holds no licence to redistribute it. The
+repository's MIT licence covers the code, not this data, and the content
+remains the property of its original authors. The exercises have not been
+reviewed by a clinician for use in RehabFlow. If you are a rights holder and
+want the data removed, please open an issue.
 
 ## Quick start
 
