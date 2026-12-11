@@ -274,8 +274,10 @@ search count) inside the graph node that ran it.
 To use Langfuse Cloud instead, start without `--langfuse` and set
 `LANGFUSE_BASE_URL` (for example `https://cloud.langfuse.com`; `LANGFUSE_HOST`
 is also accepted), `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` in `.env`.
-Do not combine the two: with `--langfuse`, keys in `.env` become the local
-project's keys, so remove Cloud keys before starting the local stack.
+`--langfuse` ignores those keys: the local project uses
+`LANGFUSE_LOCAL_PUBLIC_KEY` and `LANGFUSE_LOCAL_SECRET_KEY` (default
+`pk-lf-rehabflow-dev` / `sk-lf-rehabflow-dev`), so Cloud keys can stay in
+`.env`.
 
 Langfuse comes from `docker-compose.langfuse.yml`: Langfuse web and worker
 plus their own Postgres, ClickHouse, Redis and MinIO, all bound to
