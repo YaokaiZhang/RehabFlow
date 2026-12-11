@@ -546,12 +546,6 @@ def _child_exit_code(harness: ServiceHarness, error: BaseException | None = None
     return None
 
 
-def _merge_database_ownership(current: Any, recorded: Mapping[str, Any] | None) -> Any:
-    """Keep live bootstrap ownership immutable; ledger data is never authoritative."""
-    del recorded
-    return current
-
-
 def _incomplete_ledger_paths(artifact_dir: Path) -> list[Path]:
     paths: list[Path] = []
     for path in sorted(
