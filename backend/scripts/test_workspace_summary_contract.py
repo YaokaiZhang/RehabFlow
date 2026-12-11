@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
+
+# Offline: use the built-in triage summary, never a real model call.
+os.environ["REHAB_TRIAGE_SUMMARY_AGENT"] = "fallback"
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
