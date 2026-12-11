@@ -68,7 +68,7 @@ jobs:
       POSTGRES_URL: postgresql+psycopg2://rehab:rehab@localhost:5432/rehab_ci
       CHECKPOINT_DATABASE_URL: postgresql://rehab:rehab@localhost:5432/rehab_ci
       EMBEDDING_PROVIDER: hash
-      QDRANT_PATH: ${{ runner.temp }}/qdrant
+      QDRANT_PATH: /tmp/rehabflow-ci-qdrant
       EXERCISE_CATALOG_PATH: ${{ github.workspace }}/backend/data/rehab_exercises.normalized.jsonl
       JWT_SECRET_KEY: ci-only-jwt-secret-not-used-anywhere-else
       REHAB_TRACE_HMAC_KEY: ci-only-trace-hmac-not-used-anywhere-else
