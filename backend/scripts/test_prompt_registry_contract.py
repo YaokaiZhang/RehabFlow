@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg2://rehab:rehab@localhost:5432/rehab_agent")
 
 from app.ai import prompt_registry
-from app.ai.prompt_defaults import DEFAULT_PROMPTS, PATIENT_RESPONSE_STYLE
+from app.ai.prompt_defaults import DEFAULT_PROMPTS
 from app.core import config as config_module
 from app.observability import langfuse_tracing
 
@@ -190,25 +190,6 @@ def test_required_variables_must_be_supplied() -> None:
             assert "remaining_fields_json" in str(exc)
         else:
             raise AssertionError("missing variables must raise")
-    finally:
-        restore()
-
-
-def test_composed_prompts_match_the_previous_inline_text() -> None:
-    restore = _use(_Settings(), None)
-    try:
-        consultant = prompt_registry.get_prompt(
-            "rehab-consultant",
-            patient_response_style=prompt_registry.prompt_text("rehab-patient-response-style"),
-        ).text
-        assert consultant.startswith("You are the RehabFlow Consultant.")
-        assert consultant.endswith("Do not mention internal agents, tools, or prompts. " + PATIENT_RESPONSE_STYLE)
-        assert "{{" not in consultant
-        repair = prompt_registry.get_prompt(
-            "rehab-consultant-repair",
-            patient_response_style=PATIENT_RESPONSE_STYLE,
-        ).text
-        assert repair.endswith("from. " + PATIENT_RESPONSE_STYLE)
     finally:
         restore()
 

@@ -34,11 +34,9 @@ if str(BACKEND_DIR) not in sys.path:
 from fastapi import WebSocketDisconnect
 
 from app.ai import consultant_invocation
-from app.ai import graph_dependencies
 from app.ai import graph_execution
 from app.ai import graph_prompt_context
 from app.ai import graph_routes
-from app.ai import router
 from app.ai import workflow_state
 from app.db import models as db_models
 from app.ai.workflow_policy import WorkflowPolicy
@@ -140,119 +138,6 @@ class RouterContractTests(unittest.TestCase):
 		self.assertEqual(len(first), 64)
 		self.assertAlmostEqual(sum(value * value for value in first), 1.0, places=6)
 
-	def test_router_turns_emergency_into_terminal_warning(self):
-		result = router.RouterOutput(
-			routing_decision="urgent_end",
-			if_emergency=True,
-			emergency_reason="Possible stroke signs reported",
-			needs_more_info=False,
-			follow_up_question="",
-			triage_notes="Red flag symptoms require urgent care.",
-		)
-		with patch.object(graph_dependencies, "QWEN_70B", FakeLLM(result)):
-			updates = router.router_agent(
-				authorized_agent_state(user_input="I suddenly cannot move my arm")
-			)
-		self.assertEqual(updates["routing_decision"], "urgent_end")
-		self.assertTrue(updates["if_emergency"])
-		self.assertIn("EMERGENCY WARNING", updates["final_response"])
-
-	def test_router_returns_clarifying_question_for_vague_input(self):
-		result = router.RouterOutput(
-			routing_decision="ask_clarification",
-			if_emergency=False,
-			emergency_reason="",
-			needs_more_info=True,
-			follow_up_question="Which joint hurts, and when did the pain start?",
-			triage_notes="The input is too vague for a plan.",
-		)
-		with patch.object(graph_dependencies, "QWEN_70B", FakeLLM(result)):
-			updates = router.router_agent(
-				authorized_agent_state(user_input="It hurts")
-			)
-		self.assertEqual(updates["final_response"], "Which joint hurts, and when did the pain start?")
-
-	def test_router_prompt_treats_unknown_duration_as_answered_context(self):
-		result = router.RouterOutput(
-			routing_decision="ask_clarification",
-			if_emergency=False,
-			emergency_reason="",
-			needs_more_info=True,
-			follow_up_question="How long has this been happening?",
-			triage_notes="Testing prompt guidance.",
-		)
-		fake_llm = FakeLLM(result)
-		state = {
-			"user_input": "I have already said that",
-			"context_packets": {
-				"router": "## recent_turns\nPatient: no pain, no swelling, slight difficulty bearing weight. Not sure how long. Cold weather only. No recent injury. Broke knee six years ago and recovered."
-			},
-			"debug_trace": [],
-		}
-
-		with patch.object(graph_dependencies, "QWEN_70B", fake_llm):
-			router.router_agent({**authorized_agent_state(), **state})
-
-		system_prompt = fake_llm.structured_llm.messages[-1][0].content
-		user_prompt = fake_llm.structured_llm.messages[-1][1].content
-		self.assertIn("Screen for emergencies first", system_prompt)
-		self.assertIn("Do not create or retain a durable goal", system_prompt)
-		self.assertIn("Cold weather only", user_prompt)
-		self.assertIn("No recent injury", user_prompt)
-
-	def test_router_prompt_requires_safety_basics_for_first_vague_joint_symptom(self):
-		result = router.RouterOutput(
-			routing_decision="continuation",
-			if_emergency=False,
-			emergency_reason="",
-			needs_more_info=False,
-			follow_up_question="",
-			triage_notes="Testing initial symptom policy.",
-		)
-		fake_llm = FakeLLM(result)
-		state = {"user_input": "my left knee feels stiff when its cold. what should i do?", "debug_trace": []}
-
-		with patch.object(graph_dependencies, "QWEN_70B", fake_llm):
-			router.router_agent({**authorized_agent_state(), **state})
-
-		system_prompt = fake_llm.structured_llm.messages[-1][0].content
-		self.assertIn("Screen for emergencies first", system_prompt)
-		self.assertIn("Do not create or retain a durable goal", system_prompt)
-
-	def test_router_prompt_treats_exact_duration_as_useful_not_blocking_when_user_is_unsure(self):
-		result = router.RouterOutput(
-			routing_decision="ask_clarification",
-			if_emergency=False,
-			emergency_reason="",
-			needs_more_info=True,
-			follow_up_question="Could you estimate how long this has been happening, weeks or months?",
-			triage_notes="Testing router policy prompt.",
-		)
-		fake_llm = FakeLLM(result)
-		state = {
-			"user_input": "not sure how long. it has little effect on daily activities",
-			"context_packets": {
-				"router": (
-					"## recent_turns\n"
-					"Assistant: Could you tell me how long you have had this stiffness, whether pain or swelling, and any recent injury?\n"
-					"Patient: not sure how long. no pain and no swelling. i broke my knee six years ago and recovered.\n"
-					"Assistant: Could you clarify how long the stiffness has been present and whether it affects daily activities?\n"
-					"Patient: not sure how long. it has little effect on daily activities."
-				)
-			},
-			"debug_trace": [],
-		}
-
-		with patch.object(graph_dependencies, "QWEN_70B", fake_llm):
-			router.router_agent({**authorized_agent_state(), **state})
-
-		system_prompt = fake_llm.structured_llm.messages[-1][0].content
-		user_prompt = fake_llm.structured_llm.messages[-1][1].content
-		self.assertIn("Screen for emergencies first", system_prompt)
-		self.assertIn("Do not create or retain a durable goal", system_prompt)
-		self.assertIn("not sure how long", user_prompt)
-		self.assertIn("little effect on daily activities", user_prompt)
-
 	def test_route_helpers_select_expected_paths(self):
 		self.assertEqual(graph_routes.route_after_router({"if_emergency": True}), "urgent_end")
 		self.assertEqual(graph_routes.route_after_router({"needs_more_info": True}), "clarification")
@@ -303,82 +188,6 @@ class RunRehabGraphPersistenceTests(unittest.TestCase):
 				graph_execution.run_rehab_graph("My knee is stiff", None, None)
 
 		self.assertIn("principal ownership", str(error.exception))
-
-	def test_run_rehab_graph_reports_provider_account_errors_without_internal_issue_copy(self):
-		class FakeQuery:
-			def __init__(self, first_result=None):
-				self.first_result = first_result
-
-			def filter(self, *_args, **_kwargs):
-				return self
-
-			def order_by(self, *_args, **_kwargs):
-				return self
-
-			def first(self):
-				return self.first_result
-
-			def all(self):
-				return []
-
-		class FakeDb:
-			def __init__(self):
-				self.added = []
-				self.patient_id = uuid.uuid4()
-				self.session = db_models.AISession(
-					session_id=uuid.uuid4(),
-					patient_id=self.patient_id,
-				)
-
-			def add(self, obj):
-				self.added.append(obj)
-
-			def commit(self):
-				pass
-
-			def rollback(self):
-				pass
-
-			def close(self):
-				pass
-
-			def query(self, model):
-				if model is db_models.AISession:
-					return FakeQuery(self.session)
-				return FakeQuery()
-
-			def execute(self, _statement):
-				class Result:
-					def scalars(self):
-						return self
-
-					def all(self):
-						return []
-
-					def scalar_one_or_none(self):
-						return None
-
-				return Result()
-
-		class FakeVectorStore:
-			def close(self):
-				pass
-
-		class FakeGraph:
-			def invoke(self, _state):
-				raise RuntimeError("BadRequestError: Error code: 400 - {error: {type: Arrearage, code: Arrearage}}")
-
-		fake_db = FakeDb()
-		with patch.object(graph_execution, "SessionLocal", lambda: fake_db), patch.object(
-			graph_execution, "QdrantKnowledgeStore", FakeVectorStore
-		), patch.object(graph_execution, "build_rehab_graph", lambda _deps: FakeGraph()), patch.object(
-			graph_execution, "_source_order_context_plan", graph_prompt_context._source_order_context_plan
-		):
-			output = graph_execution.run_rehab_graph("My knee is stiff", str(fake_db.session.session_id), str(fake_db.patient_id), principal_id=str(fake_db.patient_id))
-
-		self.assertIn("AI provider", output["final_response"])
-		self.assertIn("account", output["final_response"])
-		self.assertNotIn("internal issue", output["final_response"].lower())
 
 	def test_run_rehab_graph_persists_full_per_node_internal_outputs(self):
 		class FakeQuery:

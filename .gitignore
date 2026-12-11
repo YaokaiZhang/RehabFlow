@@ -34,3 +34,4 @@ frontend/out
 # Local/generated service data
 backend/evals/artifacts/
 database/data/
+.ruff_cache/
