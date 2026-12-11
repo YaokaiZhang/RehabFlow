@@ -14,6 +14,13 @@ from app.ai.evidence_types import EvidenceResultMetadata
 
 WORKFLOW_VERSION = "2026-07-18"
 
+# The only text a patient sees on the urgent route. The model's
+# emergency_reason is kept in state for logs and the care team, never shown.
+URGENT_CARE_MESSAGE = (
+    "This needs urgent medical attention. Please contact a doctor or emergency "
+    "services now rather than following an exercise plan."
+)
+
 
 def reduce_evidence_results(
     existing: list[EvidenceResultMetadata],

@@ -32,7 +32,6 @@ from app.ai.invocation_support import (
     _model_failure_event,
     _model_trace_event,
     _require_invocation_admission,
-    _safe_str,
 )
 from app.ai.model_input_budget import assert_model_messages_within_limit
 from app.ai.policy_gate import GateSeverity
@@ -40,7 +39,7 @@ from app.ai.prompt_registry import get_prompt, link_prompt, prompt_text
 from app.ai.runtime_dependencies import structured_output_model, with_responses_provider_retry
 from app.ai.session_compaction import SessionCompactionError, prepare_active_model_messages
 from app.ai.workflow_policy import WorkflowPolicy
-from app.ai.workflow_state import RehabGraphState, Route
+from app.ai.workflow_state import URGENT_CARE_MESSAGE, RehabGraphState, Route
 
 class ClarificationAnswer(BaseModel):
     "Provider-compatible fixed-shape answer record for checkpoint fields."
@@ -503,11 +502,7 @@ def router_agent(
         updates["final_response"] = ""
 
     if routing_decision == "urgent_end" or if_emergency:
-        emergency_reason = _safe_str(result.emergency_reason, 500).strip().rstrip(".")
-        updates["final_response"] = (
-            f"This needs urgent medical attention. {emergency_reason}. "
-            "Please get medical care now rather than following a rehabilitation plan."
-        )
+        updates["final_response"] = URGENT_CARE_MESSAGE
     elif routing_decision == "ask_clarification" or needs_more_info:
         if re.search(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", follow_up_question):
             updates["policy_gate_severity"] = GateSeverity.HARD_STOP.value

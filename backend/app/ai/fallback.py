@@ -14,6 +14,7 @@ from app.ai.invocation_support import (
     _safe_str,
 )
 from app.ai.workflow_state import (
+    URGENT_CARE_MESSAGE,
     RehabGraphState,
     Route,
     replace_reviewer_decisions,
@@ -91,12 +92,7 @@ def _fallback_response_for_state(state: RehabGraphState) -> tuple[str, str]:
         Route.URGENT,
         Route.URGENT.value,
     }:
-        return (
-            "This needs urgent medical attention. "
-            + (f"{reason}. " if (reason := _safe_str(state.get('emergency_reason', ''), 500).strip().rstrip(".")) else "")
-            + "Please get medical care now rather than following an exercise plan.",
-            "emergency",
-        )
+        return URGENT_CARE_MESSAGE, "emergency"
     if any(
         reason in {"model_budget_exceeded", "tool_budget_exceeded"}
         for reason in reasons
