@@ -54,12 +54,6 @@ class ClarificationField(BaseModel):
     status: Literal["present", "explicitly_absent", "unknown"] = Field(
         description="Fact-ledger status from the complete authorized conversation context."
     )
-    evidence_source: Literal["user_conversation", "authorized_context"] = Field(
-        description="Source containing the exact phrase that establishes the status or exposes the ambiguity."
-    )
-    evidence_quote: str = Field(
-        description="Exact source phrase that directly names or expresses this same fact dimension."
-    )
     reason: str = Field(description="Decision-specific reason; required when status is unknown.")
 
 
@@ -149,19 +143,6 @@ def _control_route(
         return Route.CONSULTANT
     return Route.UNSUPPORTED
 
-
-def _router_context_text(state: RehabGraphState) -> str:
-    parts = [str(state.get("user_input") or "")]
-    active_router_packet = _node_context_prompt(state, "router")
-    if active_router_packet != "Assembled Context: None":
-        parts.append(active_router_packet)
-    else:
-        packets = state.get("context_packets")
-        if isinstance(packets, Mapping):
-            router_packet = packets.get("router")
-            if router_packet:
-                parts.append(str(router_packet))
-    return " ".join(parts).strip().lower()
 
 
 def _is_greeting_only(value: object) -> bool:
@@ -311,22 +292,6 @@ def router_agent(
         normalized = _router_model_fields(state, (item.field,))
         if normalized:
             basis_by_field[normalized[0]] = item
-    user_evidence = " ".join(
-        [str(state.get("user_input") or "")]
-        + [
-            str(message.get("content") or "")
-            for message in (state.get("conversation_history") or ())
-            if isinstance(message, Mapping)
-            and str(message.get("role") or "").strip().lower() == "user"
-        ]
-    )
-    authorized_evidence = _router_context_text(state)
-
-    def evidence_is_present(item: ClarificationField) -> bool:
-        quote = " ".join(str(item.evidence_quote).lower().split())
-        source = user_evidence if item.evidence_source == "user_conversation" else authorized_evidence
-        return bool(quote) and quote in " ".join(source.lower().split())
-
     unknown_basis_fields = {
         field for field, item in basis_by_field.items() if item.status == "unknown"
     }
@@ -343,7 +308,7 @@ def router_agent(
                 not model_required_fields
                 or any(field not in basis_by_field for field in model_required_fields)
                 or any(
-                    not str(item.reason).strip() or not evidence_is_present(item)
+                    not str(item.reason).strip()
                     for field, item in basis_by_field.items()
                     if field in set(resolved_model_fields)
                 )
